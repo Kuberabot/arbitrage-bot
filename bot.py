@@ -1,153 +1,100 @@
 import os
-import time
 import requests
-from flask import Flask, render_template_string
+from datetime import datetime, timezone, timedelta
+from flask import Flask, jsonify, render_template_string
 
+os.environ['TZ'] = 'Asia/Kolkata'
 app = Flask(__name__)
 
-CAPITAL = 900
-MIN_PROFIT_PERCENT = 2.0
-TOTAL_COST_PERCENT = 1.30
+IST = timezone(timedelta(hours=5, minutes=30))
 
-COINS = ["BTC","ETH","SOL","XRP","DOGE","ADA","AVAX","LINK","DOT","LTC","NEAR","APT","ARB","SUI","AXS","ICP","ATOM","FIL","OP","MATIC"]
+def get_ist_now():
+    return datetime.now(IST).strftime("%d %b %Y, %I:%M:%S %p IST")
 
-# ---------- 1. 【entity-CoinDCX¦canonical_name=CoinDCX】 ----------
-def get_coindcx():
+def get_coindcx_price():
+    # Indian Price - 【entity-CoinDCX¦canonical_name=CoinDCX】 - This will match your phone
     try:
         r = requests.get("https://api.coindcx.com/exchange/ticker", timeout=10)
         data = r.json()
-        prices = {}
-        usdt_inr = 0
-        for x in data:
-            if x['market'] == "USDTINR":
-                usdt_inr = float(x['last_price'])
-            prices[x['market']] = float(x['last_price'])
-        out = {}
-        for c in COINS:
-            if c+"INR" in prices and usdt_inr:
-                out[c] = prices[c+"INR"] / usdt_inr
-        return out
-    except Exception as e:
-        print("【entity-CoinDCX¦canonical_name=CoinDCX】 Error:", e)
-        return {}
+        for item in data:
+            if item['market'] == 'OPINR':
+                return float(item['last_price'])
+        return None
+    except:
+        return None
 
-# ---------- 2. 【entity-Binance¦canonical_name=Binance】 ----------
-def get_binance():
-    urls = [
-        "https://api.binance.us/api/v3/ticker/price",
-        "https://data-api.binance.vision/api/v3/ticker/price",
-        "https://api.binance.com/api/v3/ticker/price"
-    ]
-    for url in urls:
-        try:
-            r = requests.get(url, timeout=8)
-            if r.status_code == 200:
-                data = r.json()
-                out = {}
-                for x in data:
-                    if x['symbol'].endswith("USDT"):
-                        coin = x['symbol'].replace("USDT","")
-                        if coin in COINS:
-                            out[coin] = float(x['price'])
-                return out
-        except:
-            continue
-    return {}
-
-# ---------- 3. 【entity-KuCoin¦canonical_name=KuCoin】 ----------
-def get_kucoin():
+def get_binance_price():
+    # 【entity-Binance¦canonical_name=Binance】 India endpoint - api1 is for Asia
     try:
-        r = requests.get("https://api.kucoin.com/api/v1/market/allTickers", timeout=10)
-        data = r.json().get("data", {}).get("ticker", [])
-        out = {}
-        for x in data:
-            if x['symbol'].endswith("-USDT"):
-                coin = x['symbol'].replace("-USDT","")
-                if coin in COINS:
-                    out[coin] = float(x['last'])
-        return out
-    except Exception as e:
-        print("【entity-KuCoin¦canonical_name=KuCoin】 Error:", e)
-        return {}
-
-# ---------- 4. MEXC ----------
-def get_mexc():
-    try:
-        r = requests.get("https://api.mexc.com/api/v3/ticker/price", timeout=10)
-        data = r.json()
-        out = {}
-        for x in data:
-            if x['symbol'].endswith("USDT"):
-                coin = x['symbol'].replace("USDT","")
-                if coin in COINS:
-                    out[coin] = float(x['price'])
-        return out
-    except Exception as e:
-        print("MEXC Error:", e)
-        return {}
-
-def scan():
-    cdcx = get_coindcx()
-    binp = get_binance()
-    ku = get_kucoin()
-    mexc = get_mexc()
-
-    all_prices = {
-        "【entity-CoinDCX¦canonical_name=CoinDCX】": cdcx,
-        "【entity-Binance¦canonical_name=Binance】": binp,
-        "【entity-KuCoin¦canonical_name=KuCoin】": ku,
-        "MEXC": mexc,
-    }
-    print("Loaded:", {k: len(v) for k,v in all_prices.items()})
-
-    results = []
-    for coin in COINS:
-        lst = []
-        for ex, mp in all_prices.items():
-            if coin in mp and mp[coin] > 0:
-                lst.append((ex, mp[coin]))
-        if len(lst) < 2:
-            continue
-        buy_ex, buy_price = min(lst, key=lambda x: x[1])
-        sell_ex, sell_price = max(lst, key=lambda x: x[1])
-        diff_pct = ((sell_price - buy_price) / buy_price) * 100
-        net_pct = diff_pct - TOTAL_COST_PERCENT
-        final_inr = CAPITAL + (CAPITAL * net_pct / 100)
-        results.append({
-            "coin": coin,
-            "buy_ex": buy_ex, "sell_ex": sell_ex,
-            "buy": round(buy_price, 4), "sell": round(sell_price, 4),
-            "diff": round(diff_pct, 3),
-            "final": round(final_inr, 2),
-            "profit_pct": round(net_pct, 3),
-            "status": "PROFIT - TRADE" if net_pct >= MIN_PROFIT_PERCENT else "SKIP"
-        })
-    results.sort(key=lambda x: x['profit_pct'], reverse=True)
-    scan_time = time.strftime("%d %b %Y %I:%M %p")
-    return results, scan_time
+        # 1. OP Price in USDT from 【entity-Binance¦canonical_name=Binance】
+        r1 = requests.get("https://api1.binance.com/api/v3/ticker/bookTicker?symbol=OPUSDT", timeout=10)
+        op_usdt = float(r1.json()['bidPrice'])
+        # 2. USDT Price in INR from 【entity-CoinDCX¦canonical_name=CoinDCX】
+        r2 = requests.get("https://api.coindcx.com/exchange/ticker", timeout=10)
+        usdt_inr = None
+        for item in r2.json():
+            if item['market'] == 'USDTINR':
+                usdt_inr = float(item['last_price'])
+                break
+        if usdt_inr:
+            return op_usdt * usdt_inr, op_usdt, usdt_inr
+        return None, None, None
+    except:
+        return None, None, None
 
 HTML = """
-<html><head><meta http-equiv="refresh" content="30">
-<style>body{font-family:Arial;padding:12px} table{width:100%;border-collapse:collapse} th,td{border:1px solid #ddd;padding:7px;text-align:center;font-size:12px} .green{color:green;font-weight:bold} .red{color:red} .safe{background:#d4edda}</style></head>
-<body>
-<h2>MULTI-EXCHANGE Arbitrage - 4 Live Exchanges</h2>
-<p><b>Capital:</b> Rs.900 | <b>Min Profit:</b> 2.0% | <b>Fees:</b> 1.30% | <b>Last Scan:</b> {{scan_time}}</p>
-<p style="font-size:12px;color:green"><b>Exchanges: CoinDCX | Binance | KuCoin | MEXC - WazirX REMOVED</b></p>
-<table><tr><th>Coin</th><th>Buy On</th><th>Sell On</th><th>Buy Price</th><th>Sell Price</th><th>Diff %</th><th>Final INR</th><th>Profit %</th><th>Status</th></tr>
-{% for r in results %}
-<tr class="{{ 'safe' if r.profit_pct >= 2 else '' }}">
-<td><b>{{r.coin}}</b></td><td>{{r.buy_ex}}</td><td>{{r.sell_ex}}</td><td>{{r.buy}}</td><td>{{r.sell}}</td><td>{{r.diff}}%</td><td>{{r.final}}</td><td class="{{ 'green' if r.profit_pct>0 else 'red' }}">{{r.profit_pct}}%</td><td><b>{{r.status}}</b></td></tr>
-{% endfor %}
-</table>
-<p style="font-size:11px;color:#666">Scanning only. No auto buy/sell yet.</p>
+<html><head><title>OP Arbitrage - India</title>
+<meta http-equiv="refresh" content="30">
+<style>body{font-family:Arial;background:#0f172a;color:white;text-align:center;padding:20px}
+.card{background:#1e293b;padding:20px;border-radius:15px;margin:15px auto;max-width:400px}
+.big{font-size:32px;font-weight:bold}.green{color:#22c55e}.red{color:#ef4444}
+small{color:#94a3b8}</style></head>
+<body><h2>🇮🇳 OP Arbitrage - India</h2>
+<p><small>Location: India (Mumbai Price) | Last Scan: {{ time }}</small></p>
+<div class="card"><p>【entity-CoinDCX¦canonical_name=CoinDCX】 (India)</p><div class="big">₹{{ 【entity-coindcx¦canonical_name=CoinDCX】 }}</div></div>
+<div class="card"><p>Binance (Converted to INR)</p><div class="big">₹{{ binance_inr }}</div><small>OP/USDT ${{ op_usdt }} x USDT ₹{{ usdt_inr }}</small></div>
+<div class="card"><p>Difference</p><div class="big {{ color }}">₹{{ diff }} ({{ pct }}%)</div>
+<p>{{ signal }}</p></div>
+<p><small>Auto-refresh every 30 sec | Server: Render (USA) but Price: India</small></p>
 </body></html>
 """
 
-@app.route("/")
+@app.route('/')
 def home():
-    results, scan_time = scan()
-    return render_template_string(HTML, results=results, scan_time=scan_time)
+    coindcx = get_coindcx_price()
+    binance_inr, op_usdt, usdt_inr = get_binance_price()
 
-if __name__ == "__main__":
+    if not coindcx or not binance_inr:
+        return f"<h2 style='text-align:center'>Fetching Indian Price...<br>Last Scan: {get_ist_now()}</h2><meta http-equiv='refresh' content='5'>"
+
+    diff = round(coindcx - binance_inr, 4)
+    pct = round((diff / binance_inr) * 100, 3)
+    color = "green" if diff > 0 else "red"
+    if pct > 0.5:
+        signal = "✅ BUY on Binance, SELL on CoinDCX"
+    elif pct < -0.5:
+        signal = "✅ BUY on CoinDCX, SELL on Binance"
+    else:
+        signal = "⏳ No profit - Wait"
+
+    return render_template_string(HTML, time=get_ist_now(), coindcx=coindcx,
+        binance_inr=round(binance_inr, 4), op_usdt=op_usdt, usdt_inr=usdt_inr,
+        diff=diff, pct=pct, color=color, signal=signal)
+
+@app.route('/api')
+def api():
+    coindcx = get_coindcx_price()
+    binance_inr, op_usdt, usdt_inr = get_binance_price()
+    return jsonify({
+        "time_ist": get_ist_now(),
+        "location": "India",
+        "coindcx_op_inr": coindcx,
+        "binance_op_inr": round(binance_inr, 4) if binance_inr else None,
+        "binance_op_usdt": op_usdt,
+        "usdt_inr": usdt_inr,
+        "difference": round(【entity-coindcx¦canonical_name=CoinDCX】 - binance_inr, 4) if 【entity-coindcx¦canonical_name=CoinDCX】 and binance_inr else None
+    })
+
+if __name__ == '__main__':
     port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
+    app.run(host='0.0.0.0', port=port)
