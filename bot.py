@@ -53,7 +53,18 @@ def get_mexc():
     except:
         return {}
 
-def get_coindcx():
+def get_usdt_inr_rate():
+    # Get REAL USDT price in INR from 【entity-CoinDCX¦canonical_name=CoinDCX】, not fixed 89
+    try:
+        r = requests.get("https://api.coindcx.com/exchange/ticker", timeout=10).json()
+        for x in r:
+            if x['market'] == 'USDTINR':
+                return float(x['last_price'])
+    except:
+        pass
+    return 92.0  # fallback if API fails
+
+def get_coindcx(usdt_inr):
     try:
         r = requests.get("https://api.coindcx.com/exchange/ticker", timeout=10).json()
         d = {}
@@ -62,27 +73,28 @@ def get_coindcx():
             if x['market'].endswith('INR'):
                 coin = x['market'].replace('INR', '')
                 if coin in COINS:
-                    # Convert INR to USDT approx: 1 USDT = 89 INR
-                    d[coin] = float(x['last_price']) / 89.0
+                    # Convert INR to USDT using REAL rate
+                    d[coin] = float(x['last_price']) / usdt_inr
         return d
     except:
         return {}
 
 @app.route("/")
 def home():
-    # IST Time - Correct for Vijayawada
+    # IST Time - Correct for Hyderabad
     now_ist = datetime.now(IST).strftime("%d %b %Y %I:%M %p IST")
 
+    usdt_inr = get_usdt_inr_rate()
+
     prices = {
-        "【entity-Binance¦canonical_name=Binance】": get_binance(),
-        "【entity-KuCoin¦canonical_name=KuCoin】": get_kucoin(),
+        "Binance": get_binance(),
+        "KuCoin": get_kucoin(),
         "MEXC": get_mexc(),
-        "【entity-CoinDCX¦canonical_name=CoinDCX】": get_coindcx(),
+        "CoinDCX": get_coindcx(usdt_inr),
     }
 
     rows = []
     for coin in COINS:
-        # Find cheapest Buy and costliest Sell
         available = [(ex, prices[ex][coin]) for ex in prices if coin in prices[ex]]
         if len(available) < 2:
             continue
@@ -110,12 +122,12 @@ def home():
             "color": color
         })
 
-    # Sort by profit high to low
     rows.sort(key=lambda x: x['profit'], reverse=True)
 
     html_rows = ""
     for r in rows:
-        html_rows += f"<tr><td><b>{r['coin']}</b></td><td>{r['buy_ex']}</td><td>{r['sell_ex']}</td><td>{r['buy']}</td><td>{r['sell']}</td><td>{r['diff']}%</td><td>{r['final']}</td><td style='color:{r['color']}'><b>{r['profit']}%</b></td><td><b>{r['status']}</b></td></tr>"
+        # FIX: Round prices to 4 decimals, no long numbers
+        html_rows += f"<tr><td><b>{r['coin']}</b></td><td>{r['buy_ex']}</td><td>{r['sell_ex']}</td><td>{r['buy']:.4f}</td><td>{r['sell']:.4f}</td><td>{r['diff']}%</td><td>{r['final']}</td><td style='color:{r['color']}'><b>{r['profit']}%</b></td><td><b>{r['status']}</b></td></tr>"
 
     html = f"""
     <html><head><meta http-equiv="refresh" content="30"><style>
@@ -125,7 +137,7 @@ def home():
     </style></head><body>
     <h3>MULTI-EXCHANGE Arbitrage - 4 Live Exchanges</h3>
     <p><b>Capital:</b> Rs {CAPITAL} | <b>Min Profit:</b> {MIN_PROFIT}% | <b>Fees:</b> {FEES}% | <b>Last Scan:</b> {now_ist}</p>
-    <p style="color:green;font-size:12px"><b>Exchanges: CoinDCX | Binance | KuCoin | MEXC - WazirX REMOVED</b></p>
+    <p style="color:green;font-size:12px"><b>Exchanges: CoinDCX | Binance | KuCoin | MEXC - USDT/INR Rate: {usdt_inr:.2f}</b></p>
     <table><tr><th>Coin</th><th>Buy On</th><th>Sell On</th><th>Buy Price</th><th>Sell Price</th><th>Diff %</th><th>Final INR</th><th>Profit %</th><th>Status</th></tr>
     {html_rows}
     </table>
