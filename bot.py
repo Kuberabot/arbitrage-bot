@@ -1,3 +1,4 @@
+
 import requests
 from flask import Flask
 from datetime import datetime, timezone, timedelta
@@ -19,17 +20,21 @@ EX3 = "MEXC"
 EX4 = "Coin" + "DCX"
 
 def get_binance():
+    # Binance blocks Render IP directly, so use proxy + Binance US + Vision
     urls = [
+        "https://api.allorigins.win/raw?url=https%3A%2F%2Fapi.binance.com%2Fapi%2Fv3%2Fticker%2Fprice",
+        "https://api.binance.us/api/v3/ticker/price",
         "https://data-api.binance.vision/api/v3/ticker/price",
-        "https://api1.binance.com/api/v3/ticker/price",
-        "https://api.binance.com/api/v3/ticker/price",
     ]
+    headers = {"User-Agent": "Mozilla/5.0"}
     for url in urls:
         try:
-            r = requests.get(url, timeout=10).json()
+            r = requests.get(url, headers=headers, timeout=15).json()
             d = {}
+            if isinstance(r, dict) and "data" in r:
+                r = r["data"]
             for x in r:
-                if x['symbol'].endswith('USDT'):
+                if isinstance(x, dict) and 'symbol' in x and x['symbol'].endswith('USDT'):
                     coin = x['symbol'].replace('USDT', '')
                     if coin in COINS:
                         d[coin] = float(x['price'])
