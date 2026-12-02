@@ -8,24 +8,33 @@ app = Flask(__name__)
 # --- TIMEZONE FIX - IST ---
 IST = timezone(timedelta(hours=5, minutes=30))
 
-CAPITAL = 900  # Rs
+CAPITAL = 23000  # Rs - Your Capital
 MIN_PROFIT = 2.0
 FEES = 1.30  # % total buy + sell + transfer
 
 COINS = ["AXS", "ARB", "ICP", "ATOM", "FIL", "APT", "OP", "DOGE", "DOT", "LINK", "SUI", "XRP", "AVAX", "NEAR", "BTC", "SOL", "ETH", "LTC", "ADA"]
 
 def get_binance():
-    try:
-        r = requests.get("https://api.binance.com/api/v3/ticker/price", timeout=10).json()
-        d = {}
-        for x in r:
-            if x['symbol'].endswith('USDT'):
-                coin = x['symbol'].replace('USDT', '')
-                if coin in COINS:
-                    d[coin] = float(x['price'])
-        return d
-    except:
-        return {}
+    # 【entity-Binance¦canonical_name=Binance】 blocks US servers (Render is in US) - Use Vision API that works everywhere
+    urls = [
+        "https://data-api.binance.vision/api/v3/ticker/price",
+        "https://api1.binance.com/api/v3/ticker/price",
+        "https://api.binance.com/api/v3/ticker/price",
+    ]
+    for url in urls:
+        try:
+            r = requests.get(url, timeout=10).json()
+            d = {}
+            for x in r:
+                if x['symbol'].endswith('USDT'):
+                    coin = x['symbol'].replace('USDT', '')
+                    if coin in COINS:
+                        d[coin] = float(x['price'])
+            if len(d) > 5:
+                return d
+        except:
+            continue
+    return {}
 
 def get_kucoin():
     try:
@@ -62,7 +71,7 @@ def get_usdt_inr_rate():
                 return float(x['last_price'])
     except:
         pass
-    return 92.0  # fallback if API fails
+    return 102.0
 
 def get_coindcx(usdt_inr):
     try:
@@ -73,7 +82,6 @@ def get_coindcx(usdt_inr):
             if x['market'].endswith('INR'):
                 coin = x['market'].replace('INR', '')
                 if coin in COINS:
-                    # Convert INR to USDT using REAL rate
                     d[coin] = float(x['last_price']) / usdt_inr
         return d
     except:
@@ -81,17 +89,19 @@ def get_coindcx(usdt_inr):
 
 @app.route("/")
 def home():
-    # IST Time - Correct for Hyderabad
     now_ist = datetime.now(IST).strftime("%d %b %Y %I:%M %p IST")
 
     usdt_inr = get_usdt_inr_rate()
 
     prices = {
-        "Binance": get_binance(),
-        "KuCoin": get_kucoin(),
+        "【entity-Binance¦canonical_name=Binance】": get_binance(),
+        "【entity-KuCoin¦canonical_name=KuCoin】": get_kucoin(),
         "MEXC": get_mexc(),
-        "CoinDCX": get_coindcx(usdt_inr),
+        "【entity-CoinDCX¦canonical_name=CoinDCX】": get_coindcx(usdt_inr),
     }
+
+    # Debug: Show how many coins each exchange returned
+    debug = f"【entity-Binance¦canonical_name=Binance】:{len(prices['【entity-Binance¦canonical_name=Binance】'])} | 【entity-KuCoin¦canonical_name=KuCoin】:{len(prices['KuCoin'])} | MEXC:{len(prices['MEXC'])} | CoinDCX:{len(prices['CoinDCX'])}"
 
     rows = []
     for coin in COINS:
@@ -126,26 +136,4 @@ def home():
 
     html_rows = ""
     for r in rows:
-        # FIX: Round prices to 4 decimals, no long numbers
-        html_rows += f"<tr><td><b>{r['coin']}</b></td><td>{r['buy_ex']}</td><td>{r['sell_ex']}</td><td>{r['buy']:.4f}</td><td>{r['sell']:.4f}</td><td>{r['diff']}%</td><td>{r['final']}</td><td style='color:{r['color']}'><b>{r['profit']}%</b></td><td><b>{r['status']}</b></td></tr>"
-
-    html = f"""
-    <html><head><meta http-equiv="refresh" content="30"><style>
-    table{{border-collapse:collapse;width:100%;font-family:Arial}}
-    th,td{{border:1px solid #ccc;padding:6px;text-align:center;font-size:13px}}
-    th{{background:#f2f2f2}}
-    </style></head><body>
-    <h3>MULTI-EXCHANGE Arbitrage - 4 Live Exchanges</h3>
-    <p><b>Capital:</b> Rs {CAPITAL} | <b>Min Profit:</b> {MIN_PROFIT}% | <b>Fees:</b> {FEES}% | <b>Last Scan:</b> {now_ist}</p>
-    <p style="color:green;font-size:12px"><b>Exchanges: CoinDCX | Binance | KuCoin | MEXC - USDT/INR Rate: {usdt_inr:.2f}</b></p>
-    <table><tr><th>Coin</th><th>Buy On</th><th>Sell On</th><th>Buy Price</th><th>Sell Price</th><th>Diff %</th><th>Final INR</th><th>Profit %</th><th>Status</th></tr>
-    {html_rows}
-    </table>
-    <p style="font-size:12px">Scanning only. No auto buy/sell yet.</p>
-    </body></html>
-    """
-    return html
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
+        html_rows += f"<tr><td><b>{r['coin']}</b></td><td>{r['buy_ex']}</td><td>{r['sell_ex']}</td><td>{r['buy']:.4f}</td><td>{r['sell']:.4f}</td><td>{r['diff']}%</td><td>{r['final']}</td
